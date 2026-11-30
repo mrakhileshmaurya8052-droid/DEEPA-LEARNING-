@@ -1,0 +1,70 @@
+{
+  "entities": {
+    "StoreApp": {
+      "title": "StoreApp",
+      "description": "An education app card published to DEEPA STORE.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Display name of the education app.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "url": {
+          "type": "string",
+          "description": "Destination http(s) URL opened when clicking OPEN THIS APP.",
+          "maxLength": 500,
+          "pattern": "^(|https?://.*)$"
+        },
+        "logoUrl": {
+          "type": "string",
+          "description": "Uploaded icon data URL or https image URL.",
+          "maxLength": 65000
+        },
+        "checkmarkId": {
+          "type": "integer",
+          "description": "Selected Ultra Glow HD Premium Checkmark ID (1-45)."
+        },
+        "accentColor": {
+          "type": "string",
+          "description": "Hex color for fallback monogram icon glow.",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "order": {
+          "type": "number",
+          "description": "Sort order in DEEPA STORE."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the app was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the app was last updated."
+        }
+      },
+      "required": [
+        "name",
+        "url",
+        "logoUrl",
+        "checkmarkId",
+        "accentColor",
+        "order",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/apps/{appId}": {
+      "schema": {
+        "$ref": "#/entities/StoreApp"
+      },
+      "description": "Publicly readable catalog of published apps in DEEPA STORE; admin-only writes."
+    }
+  }
+}

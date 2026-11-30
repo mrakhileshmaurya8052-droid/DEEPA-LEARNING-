@@ -1,15 +1,15 @@
 import {useEffect, useRef, useState} from 'react';
+import {onAuthStateChanged, signInWithPopup, signOut, type User} from 'firebase/auth';
 import {
   ArrowDown,
   ArrowUp,
   Check,
-  Eye,
-  EyeOff,
-  KeyRound,
-  Lock,
+  LogIn,
   LogOut,
   Pencil,
   Plus,
+  ShieldAlert,
+  Sparkles,
   Store,
   Trash2,
   Upload,
@@ -17,7 +17,16 @@ import {
 } from 'lucide-react';
 import {AppStoreCard} from '../components/AppStoreCard';
 import {CHECKMARK_PRESETS, PremiumCheckmark, getCheckmarkPreset} from '../data/checkmarks';
-import type {AdminStatus, StoreApp} from '../types';
+import {ADMIN_EMAIL, FIREBASE_PROJECT_ID, auth, googleProvider} from '../lib/firebase';
+import {
+  checkIsAdminUser,
+  createStoreApp,
+  deleteStoreApp,
+  reorderStoreApps,
+  seedStarterAppsToFirestore,
+  updateStoreApp,
+} from '../lib/storeService';
+import type {StoreApp} from '../types';
 
 const ACCENT_SWATCHES = [
   '#0f3d32',
@@ -30,26 +39,65 @@ const ACCENT_SWATCHES = [
   '#172554',
 ];
 
+async function compressLogoToDataUrl(file: File): Promise<string> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Invalid image file.'));
+      el.src = objectUrl;
+    });
+
+    const maxSize = 192;
+    const scale = Math.min(1, maxSize / Math.max(img.width || maxSize, img.height || maxSize));
+    const width = Math.max(1, Math.round((img.width || maxSize) * scale));
+    const height = Math.max(1, Math.round((img.height || maxSize) * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Could not process image.');
+    }
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const webpUrl = canvas.toDataURL('image/webp', 0.85);
+    if (webpUrl.startsWith('data:image/webp;base64,') && webpUrl.length <= 60000) {
+      return webpUrl;
+    }
+
+    const jpegUrl = canvas.toDataURL('image/jpeg', 0.82);
+    if (jpegUrl.length <= 60000) {
+      return jpegUrl;
+    }
+
+    throw new Error('Logo is too large after compression. Please choose a simpler icon.');
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 interface AdminPageProps {
   apps: StoreApp[];
-  onAppsChange: (nextApps: StoreApp[]) => void;
+  hasRemoteApps: boolean;
   onNavigateStore: () => void;
   onNavigateHome: () => void;
 }
 
 export function AdminPage({
   apps,
-  onAppsChange,
+  hasRemoteApps,
   onNavigateStore,
   onNavigateHome,
 }: AdminPageProps) {
-  const [status, setStatus] = useState<AdminStatus | null>(null);
-  const [statusLoading, setStatusLoading] = useState(true);
-  const [token, setToken] = useState<string | null>(null);
-  const [accessCodeInput, setAccessCodeInput] = useState('');
-  const [showCode, setShowCode] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [authReady, setAuthReady] = useState(false);
+  const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
-  const [authSubmitting, setAuthSubmitting] = useState(false);
+  const [unauthorizedDomainHint, setUnauthorizedDomainHint] = useState<string | null>(null);
 
   // App editor state
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -60,6 +108,7 @@ export function AdminPage({
   const [accentColor, setAccentColor] = useState<string>('#0f3d32');
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [seeding, setSeeding] = useState(false);
   const [formMessage, setFormMessage] = useState<{type: 'error' | 'success'; text: string} | null>(
     null,
   );
@@ -68,25 +117,23 @@ export function AdminPage({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    let active = true;
-    fetch('/api/admin/status')
-      .then((res) => res.json())
-      .then((data: AdminStatus) => {
-        if (active) {
-          setStatus(data);
-        }
-      })
-      .catch(() => {
-        if (active) {
-          setAuthError('Unable to reach server. Please refresh.');
-        }
-      })
-      .finally(() => {
-        if (active) setStatusLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+    const unsub = onAuthStateChanged(auth, async (currentUser) => {
+      setUser(currentUser);
+      if (!currentUser) {
+        setIsAdmin(false);
+        setAuthReady(true);
+        return;
+      }
+      try {
+        const allowed = await checkIsAdminUser(currentUser.uid, currentUser.email);
+        setIsAdmin(allowed);
+      } catch {
+        setIsAdmin(false);
+      } finally {
+        setAuthReady(true);
+      }
+    });
+    return () => unsub();
   }, []);
 
   const resetForm = () => {
@@ -101,79 +148,58 @@ export function AdminPage({
     }
   };
 
-  const handleAuthSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleGoogleSignIn = async () => {
     setAuthError(null);
-    const trimmed = accessCodeInput.trim();
-    if (!trimmed) {
-      setAuthError('Please enter the admin access code.');
-      return;
-    }
-
-    setAuthSubmitting(true);
+    setUnauthorizedDomainHint(null);
+    setAuthLoading(true);
     try {
-      const endpoint = status?.needsSetup ? '/api/admin/setup' : '/api/admin/login';
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({accessCode: trimmed}),
-      });
-      const data = (await res.json()) as {token?: string; error?: string};
-      if (!res.ok || !data.token) {
-        setAuthError(data.error || 'Authentication failed.');
-        return;
+      await signInWithPopup(auth, googleProvider);
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as {code?: unknown}).code)
+          : '';
+      if (code === 'auth/unauthorized-domain') {
+        const host = window.location.hostname;
+        setUnauthorizedDomainHint(host);
+        setAuthError(
+          `Domain "${host}" is not authorized in Firebase Authentication yet.`,
+        );
+      } else if (code === 'auth/popup-closed-by-user') {
+        setAuthError('Sign-in popup was closed. Please try again.');
+      } else {
+        setAuthError(err instanceof Error ? err.message : 'Google sign-in failed.');
       }
-      setToken(data.token);
-      setAccessCodeInput('');
-      setStatus((prev) => (prev ? {...prev, isClaimed: true, needsSetup: false} : prev));
-    } catch {
-      setAuthError('Network error while verifying access code.');
     } finally {
-      setAuthSubmitting(false);
+      setAuthLoading(false);
     }
+  };
+
+  const handleSignOut = async () => {
+    await signOut(auth);
+    resetForm();
   };
 
   const handleLogoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || !token) return;
+    if (!file) return;
     setFormMessage(null);
 
-    if (file.size > 2 * 1024 * 1024) {
-      setFormMessage({type: 'error', text: 'Logo file must be under 2 MB.'});
+    if (!/^image\/(png|jpeg|webp)$/i.test(file.type)) {
+      setFormMessage({type: 'error', text: 'Please select a PNG, JPG, or WebP image.'});
       return;
     }
 
     setUploading(true);
     try {
-      const base64 = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = () => reject(new Error('Failed to read file'));
-        reader.readAsDataURL(file);
+      const compressed = await compressLogoToDataUrl(file);
+      setLogoUrl(compressed);
+      setFormMessage({type: 'success', text: 'Logo ready.'});
+    } catch (err) {
+      setFormMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Could not process logo image.',
       });
-
-      const res = await fetch('/api/upload', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({dataBase64: base64}),
-      });
-      const data = (await res.json()) as {url?: string; error?: string};
-      if (res.status === 401) {
-        setToken(null);
-        setAuthError('Session expired. Please sign in again.');
-        return;
-      }
-      if (!res.ok || !data.url) {
-        setFormMessage({type: 'error', text: data.error || 'Logo upload failed.'});
-        return;
-      }
-      setLogoUrl(data.url);
-      setFormMessage({type: 'success', text: 'Logo uploaded.'});
-    } catch {
-      setFormMessage({type: 'error', text: 'Could not upload logo file.'});
     } finally {
       setUploading(false);
     }
@@ -181,7 +207,6 @@ export function AdminPage({
 
   const handleSaveApp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!token) return;
     setFormMessage(null);
 
     if (!name.trim()) {
@@ -191,46 +216,51 @@ export function AdminPage({
 
     setSaving(true);
     try {
-      const isEdit = Boolean(editingId);
-      const endpoint = isEdit ? `/api/apps/${encodeURIComponent(editingId!)}` : '/api/apps';
-      const res = await fetch(endpoint, {
-        method: isEdit ? 'PUT' : 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          name: name.trim(),
-          url: url.trim(),
-          logoUrl: logoUrl.trim(),
+      if (editingId) {
+        await updateStoreApp(editingId, {
+          name,
+          url,
+          logoUrl,
           checkmarkId,
           accentColor,
-        }),
-      });
-      const data = (await res.json()) as {apps?: StoreApp[]; error?: string};
-      if (res.status === 401) {
-        setToken(null);
-        setAuthError('Session expired. Please sign in again.');
-        return;
+        });
+        setFormMessage({type: 'success', text: 'App updated and published live to DEEPA STORE.'});
+      } else {
+        const nextOrder =
+          hasRemoteApps && apps.length > 0
+            ? Math.max(...apps.map((a) => a.order)) + 1
+            : 0;
+        await createStoreApp(
+          {
+            name,
+            url,
+            logoUrl,
+            checkmarkId,
+            accentColor,
+          },
+          nextOrder,
+        );
+        setFormMessage({type: 'success', text: 'New app published live to DEEPA STORE.'});
       }
-      if (!res.ok || !data.apps) {
-        setFormMessage({type: 'error', text: data.error || 'Could not save app.'});
-        return;
-      }
-      onAppsChange(data.apps);
-      setFormMessage({
-        type: 'success',
-        text: isEdit ? 'App updated in DEEPA STORE.' : 'New app added to DEEPA STORE.',
-      });
       resetForm();
-    } catch {
-      setFormMessage({type: 'error', text: 'Network error while saving app.'});
+    } catch (err) {
+      setFormMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Could not save app.',
+      });
     } finally {
       setSaving(false);
     }
   };
 
   const handleEditStart = (app: StoreApp) => {
+    if (!hasRemoteApps) {
+      setFormMessage({
+        type: 'error',
+        text: 'Click "Import Starter Apps" first to edit the default cards in Firestore.',
+      });
+      return;
+    }
     setEditingId(app.id);
     setName(app.name);
     setUrl(app.url);
@@ -242,57 +272,54 @@ export function AdminPage({
   };
 
   const handleDeleteApp = async (id: string) => {
-    if (!token) return;
     try {
-      const res = await fetch(`/api/apps/${encodeURIComponent(id)}`, {
-        method: 'DELETE',
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
+      await deleteStoreApp(id);
+      if (editingId === id) {
+        resetForm();
+      }
+      setConfirmDeleteId(null);
+      setFormMessage({type: 'success', text: 'App removed from DEEPA STORE.'});
+    } catch (err) {
+      setFormMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to delete app.',
       });
-      const data = (await res.json()) as {apps?: StoreApp[]; error?: string};
-      if (res.status === 401) {
-        setToken(null);
-        setAuthError('Session expired. Please sign in again.');
-        return;
-      }
-      if (res.ok && data.apps) {
-        onAppsChange(data.apps);
-        if (editingId === id) {
-          resetForm();
-        }
-        setConfirmDeleteId(null);
-        setFormMessage({type: 'success', text: 'App removed from store.'});
-      }
-    } catch {
-      setFormMessage({type: 'error', text: 'Failed to delete app.'});
     }
   };
 
   const handleMove = async (index: number, direction: -1 | 1) => {
-    if (!token) return;
+    if (!hasRemoteApps) return;
     const targetIndex = index + direction;
     if (targetIndex < 0 || targetIndex >= apps.length) return;
     const copy = [...apps];
     const [moved] = copy.splice(index, 1);
     copy.splice(targetIndex, 0, moved);
-    onAppsChange(copy);
-
     try {
-      const res = await fetch('/api/apps/reorder', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({orderedIds: copy.map((item) => item.id)}),
+      await reorderStoreApps(copy);
+    } catch (err) {
+      setFormMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to reorder apps.',
       });
-      if (res.status === 401) {
-        setToken(null);
-        setAuthError('Session expired. Please sign in again.');
-      }
-    } catch {
-      // ignore transient reorder sync error
+    }
+  };
+
+  const handleSeedStarters = async () => {
+    setSeeding(true);
+    setFormMessage(null);
+    try {
+      await seedStarterAppsToFirestore();
+      setFormMessage({
+        type: 'success',
+        text: 'Default starter apps published to Firestore. You can now edit or delete them.',
+      });
+    } catch (err) {
+      setFormMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Could not import starter apps.',
+      });
+    } finally {
+      setSeeding(false);
     }
   };
 
@@ -304,10 +331,11 @@ export function AdminPage({
     logoUrl: logoUrl.trim(),
     checkmarkId,
     accentColor,
+    order: 0,
     createdAt: '',
   };
 
-  if (statusLoading) {
+  if (!authReady) {
     return (
       <main className="min-h-screen bg-[#06070B] flex items-center justify-center p-6">
         <div className="h-10 w-10 rounded-full border-2 border-amber-400/40 border-t-amber-300 animate-spin" />
@@ -315,76 +343,51 @@ export function AdminPage({
     );
   }
 
-  if (!token) {
-    const isSetup = Boolean(status?.needsSetup);
+  if (!user) {
     return (
       <main className="min-h-screen bg-[#06070B] flex items-center justify-center px-4 py-10">
-        <div className="w-full max-w-md rounded-3xl border border-amber-400/25 bg-[#0C0E16]/95 p-6 sm:p-8 shadow-[0_0_50px_-14px_rgba(245,158,11,0.3)]">
-          <div className="mb-6 flex items-center gap-3">
+        <div className="w-full max-w-md rounded-3xl border border-amber-400/25 bg-[#0C0E16]/95 p-6 sm:p-8 shadow-[0_0_50px_-14px_rgba(245,158,11,0.3)] space-y-5">
+          <div className="flex items-center gap-3">
             <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-amber-400/35 bg-amber-500/10 text-amber-300">
-              {isSetup ? <KeyRound className="h-5 w-5" /> : <Lock className="h-5 w-5" />}
+              <LogIn className="h-5 w-5" />
             </div>
             <div>
               <h1 className="font-display text-xl font-bold tracking-wide text-white">
-                {isSetup ? 'Set Admin Access Code' : 'DEEPA STORE ADMIN'}
+                DEEPA STORE ADMIN
               </h1>
               <p className="text-xs text-slate-400">
-                {isSetup
-                  ? 'Enter your admin access code once to lock this panel.'
-                  : 'Enter your admin access code to manage apps and badges.'}
+                Sign in with your Google Admin account to publish apps live.
               </p>
             </div>
           </div>
 
-          <form onSubmit={handleAuthSubmit} className="space-y-4">
-            <div>
-              <label
-                htmlFor="admin-access-code"
-                className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-300"
-              >
-                Admin Access Code
-              </label>
-              <div className="relative flex items-center">
-                <input
-                  id="admin-access-code"
-                  type={showCode ? 'text' : 'password'}
-                  value={accessCodeInput}
-                  onChange={(e) => setAccessCodeInput(e.target.value)}
-                  placeholder={isSetup ? 'Create access code' : 'Enter access code'}
-                  autoComplete="current-password"
-                  className="w-full rounded-xl border border-white/15 bg-[#07080E] px-4 py-3 pr-11 text-sm text-white placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowCode((s) => !s)}
-                  aria-label={showCode ? 'Hide access code' : 'Show access code'}
-                  className="absolute right-2 flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-slate-400 hover:text-white"
-                >
-                  {showCode ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
-              </div>
-            </div>
-
-            {authError && (
-              <p role="alert" className="rounded-xl border border-rose-500/35 bg-rose-950/50 px-3 py-2 text-xs text-rose-200">
-                {authError}
-              </p>
-            )}
-
-            <button
-              type="submit"
-              disabled={authSubmitting}
-              className="explore-cta-btn flex min-h-[46px] w-full cursor-pointer items-center justify-center rounded-xl px-5 py-2.5 font-display text-sm font-extrabold uppercase tracking-wider text-[#140d02] disabled:opacity-60"
+          {authError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-500/35 bg-rose-950/50 px-3.5 py-3 text-xs text-rose-200 space-y-2"
             >
-              {authSubmitting
-                ? 'Verifying...'
-                : isSetup
-                  ? 'Save Access Code & Enter'
-                  : 'Unlock Admin Panel'}
-            </button>
-          </form>
+              <p>{authError}</p>
+              {unauthorizedDomainHint && (
+                <p className="text-amber-200 leading-relaxed">
+                  Add <span className="font-mono font-semibold">{unauthorizedDomainHint}</span> in
+                  Firebase Console ({FIREBASE_PROJECT_ID}) → Authentication → Settings → Authorized
+                  domains, then click Sign In again.
+                </p>
+              )}
+            </div>
+          )}
 
-          <div className="mt-5 flex items-center justify-between border-t border-white/10 pt-4 text-xs text-slate-400">
+          <button
+            type="button"
+            onClick={handleGoogleSignIn}
+            disabled={authLoading}
+            className="explore-cta-btn flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl px-5 py-3 font-display text-sm font-extrabold uppercase tracking-wider text-[#140d02] disabled:opacity-60"
+          >
+            <LogIn className="h-4 w-4 stroke-[2.5]" />
+            <span>{authLoading ? 'Signing in...' : 'Sign in with Google'}</span>
+          </button>
+
+          <div className="flex items-center justify-between border-t border-white/10 pt-4 text-xs text-slate-400">
             <button
               type="button"
               onClick={onNavigateHome}
@@ -398,6 +401,41 @@ export function AdminPage({
               className="cursor-pointer hover:text-sky-200 transition-colors"
             >
               Open Deepa Store
+            </button>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  if (!isAdmin) {
+    return (
+      <main className="min-h-screen bg-[#06070B] flex items-center justify-center px-4 py-10">
+        <div className="w-full max-w-md rounded-3xl border border-rose-500/30 bg-[#0C0E16]/95 p-6 sm:p-8 text-center space-y-4">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-rose-400/35 bg-rose-500/10 text-rose-300">
+            <ShieldAlert className="h-6 w-6" />
+          </div>
+          <h1 className="font-display text-lg font-bold text-white">
+            Admin Access Required
+          </h1>
+          <p className="text-xs text-slate-300 leading-relaxed">
+            Signed in as <span className="font-semibold text-white">{user.email}</span>. Please
+            sign in with the authorized admin account ({ADMIN_EMAIL}) to publish apps.
+          </p>
+          <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="flex-1 min-h-[44px] cursor-pointer rounded-xl border border-amber-400/35 bg-amber-500/15 px-4 py-2 text-xs font-semibold text-amber-100 hover:bg-amber-500/25"
+            >
+              Switch Account
+            </button>
+            <button
+              type="button"
+              onClick={onNavigateStore}
+              className="flex-1 min-h-[44px] cursor-pointer rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10"
+            >
+              Open Store
             </button>
           </div>
         </div>
@@ -428,20 +466,37 @@ export function AdminPage({
             </button>
             <button
               type="button"
-              onClick={() => {
-                setToken(null);
-                resetForm();
-              }}
+              onClick={handleSignOut}
               className="flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10 whitespace-nowrap"
             >
               <LogOut className="h-4 w-4" />
-              <span>Lock</span>
+              <span>Sign Out</span>
             </button>
           </div>
         </div>
       </header>
 
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+        {!hasRemoteApps && (
+          <div className="mb-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 rounded-2xl border border-amber-400/30 bg-amber-500/10 px-4 py-3.5">
+            <div className="flex items-center gap-2.5 text-xs sm:text-sm text-amber-100">
+              <Sparkles className="h-4 w-4 shrink-0 text-amber-300" />
+              <span>
+                Your Firestore store is empty. Add a new app below or import the 4 starter cards
+                to customize them.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleSeedStarters}
+              disabled={seeding}
+              className="shrink-0 cursor-pointer rounded-xl border border-amber-300/50 bg-amber-400 px-3.5 py-2 text-xs font-bold text-[#140d02] hover:bg-amber-300 disabled:opacity-60 whitespace-nowrap"
+            >
+              {seeding ? 'Importing...' : 'Import Starter Apps'}
+            </button>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
           {/* Left: App Editor + 45 Checkmarks Picker */}
           <section className="lg:col-span-7 rounded-3xl border border-white/10 bg-[#0B0D16]/95 p-5 sm:p-6">
@@ -534,14 +589,18 @@ export function AdminPage({
                     className="flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-amber-400/35 bg-amber-500/10 px-4 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-500/20 whitespace-nowrap"
                   >
                     <Upload className="h-4 w-4" />
-                    <span>{uploading ? 'Uploading...' : 'Upload Logo Image'}</span>
+                    <span>{uploading ? 'Processing...' : 'Upload Logo Image'}</span>
                   </label>
 
                   <input
                     type="text"
-                    value={logoUrl}
+                    value={logoUrl.startsWith('data:') ? '' : logoUrl}
                     onChange={(e) => setLogoUrl(e.target.value)}
-                    placeholder="Or paste logo image URL (https://...)"
+                    placeholder={
+                      logoUrl.startsWith('data:')
+                        ? 'Uploaded logo attached (click Remove Logo to replace)'
+                        : 'Or paste logo image URL (https://...)'
+                    }
                     aria-label="Logo image URL"
                     className="flex-1 rounded-xl border border-white/15 bg-[#07080E] px-3.5 py-2 text-xs text-white placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
                   />
@@ -635,10 +694,10 @@ export function AdminPage({
                 <Plus className="h-4 w-4 stroke-[2.5]" />
                 <span>
                   {saving
-                    ? 'Saving...'
+                    ? 'Publishing...'
                     : editingId
-                      ? 'Update App in Store'
-                      : 'Add App to Store'}
+                      ? 'Update & Publish App'
+                      : 'Publish App to Store'}
                 </span>
               </button>
             </form>
@@ -651,7 +710,7 @@ export function AdminPage({
               <h2 className="mb-4 font-display text-sm font-bold uppercase tracking-wider text-slate-300">
                 Live Store Box Preview
               </h2>
-              <div className="mx-auto max-w-[230px]">
+              <div className="mx-auto max-w-[230px] pt-2">
                 <AppStoreCard app={previewApp} />
               </div>
             </div>
@@ -660,13 +719,13 @@ export function AdminPage({
             <div className="rounded-3xl border border-white/10 bg-[#0B0D16]/95 p-5">
               <div className="mb-4 flex items-center justify-between">
                 <h2 className="font-display text-sm font-bold uppercase tracking-wider text-slate-300">
-                  Store Apps ({apps.length})
+                  Published Apps ({hasRemoteApps ? apps.length : 0})
                 </h2>
               </div>
 
-              {apps.length === 0 ? (
+              {!hasRemoteApps ? (
                 <p className="text-xs text-slate-400 py-4 text-center">
-                  No apps in DEEPA STORE yet. Add your first app using the form.
+                  No custom apps published yet. Add an app or import starter apps above.
                 </p>
               ) : (
                 <ul className="space-y-2.5">
@@ -685,7 +744,7 @@ export function AdminPage({
                               className="h-full w-full object-cover"
                             />
                           ) : (
-                            <span className="font-display text-xs font-bold text-sky-100">
+                            <span className="font-display text-xs font-bold text-amber-300">
                               {item.name.slice(0, 2).toUpperCase()}
                             </span>
                           )}

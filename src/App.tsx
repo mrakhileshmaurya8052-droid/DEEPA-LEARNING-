@@ -1,4 +1,6 @@
 import {useCallback, useEffect, useState} from 'react';
+import {ErrorBoundary} from './components/ErrorBoundary';
+import {STARTER_APPS, subscribeStoreApps} from './lib/storeService';
 import {AdminPage} from './pages/AdminPage';
 import {LandingPage} from './pages/LandingPage';
 import {StorePage} from './pages/StorePage';
@@ -13,11 +15,12 @@ function resolveRoute(pathname: string): RoutePath {
   return '/';
 }
 
-export default function App() {
+function AppContent() {
   const [route, setRoute] = useState<RoutePath>(() =>
     resolveRoute(window.location.pathname),
   );
-  const [apps, setApps] = useState<StoreApp[]>([]);
+  const [apps, setApps] = useState<StoreApp[]>(STARTER_APPS);
+  const [hasRemoteApps, setHasRemoteApps] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const navigate = useCallback((nextPath: RoutePath) => {
@@ -38,30 +41,30 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    let active = true;
-    fetch('/api/apps')
-      .then((res) => res.json())
-      .then((data: {apps?: StoreApp[]}) => {
-        if (active && Array.isArray(data.apps)) {
-          setApps(data.apps);
+    const unsub = subscribeStoreApps(
+      (remoteApps) => {
+        if (remoteApps.length > 0) {
+          setApps(remoteApps);
+          setHasRemoteApps(true);
+        } else {
+          setApps(STARTER_APPS);
+          setHasRemoteApps(false);
         }
-      })
-      .catch(() => {
-        // Keep empty list if network unavailable
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+        setLoading(false);
+      },
+      () => {
+        setApps(STARTER_APPS);
+        setLoading(false);
+      },
+    );
+    return () => unsub();
   }, []);
 
   if (route === '/admin') {
     return (
       <AdminPage
         apps={apps}
-        onAppsChange={setApps}
+        hasRemoteApps={hasRemoteApps}
         onNavigateStore={() => navigate('/store')}
         onNavigateHome={() => navigate('/')}
       />
@@ -79,4 +82,12 @@ export default function App() {
   }
 
   return <LandingPage onExplore={() => navigate('/store')} />;
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <AppContent />
+    </ErrorBoundary>
+  );
 }

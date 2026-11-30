@@ -5,13 +5,8 @@ export interface StoreApp {
   logoUrl: string;
   checkmarkId: number;
   accentColor: string;
+  order: number;
   createdAt: string;
-}
-
-export interface AdminStatus {
-  hasEnvCode: boolean;
-  isClaimed: boolean;
-  needsSetup: boolean;
 }
 
 export type CheckmarkShape =

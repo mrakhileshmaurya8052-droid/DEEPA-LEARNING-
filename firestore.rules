@@ -1,0 +1,73 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (
+          request.auth.token.email_verified == true &&
+          request.auth.token.email == 'mrakhileshmaurya8052@gmail.com'
+        ) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidStoreApp(data, isCreate) {
+      return (
+        data.keys().hasAll(['name', 'url', 'logoUrl', 'checkmarkId', 'accentColor', 'order', 'createdAt']) &&
+        data.keys().hasOnly(['name', 'url', 'logoUrl', 'checkmarkId', 'accentColor', 'order', 'createdAt', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+        data.url is string && data.url.size() <= 500 &&
+        (data.url == '' || data.url.matches('^https?://.*')) &&
+        data.logoUrl is string && data.logoUrl.size() <= 65000 &&
+        (
+          data.logoUrl == '' ||
+          data.logoUrl.matches('^https?://.*') ||
+          data.logoUrl.matches('^data:image/(png|jpeg|webp);base64,.*') ||
+          data.logoUrl.matches('^/uploads/.*')
+        ) &&
+        data.checkmarkId is int && data.checkmarkId >= 1 && data.checkmarkId <= 45 &&
+        data.accentColor is string && data.accentColor.size() == 7 && data.accentColor.matches('^#[0-9a-fA-F]{6}$') &&
+        data.order is number && data.order >= 0 && data.order <= 100000 &&
+        data.createdAt is timestamp &&
+        (!isCreate || data.createdAt == request.time) &&
+        (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt == request.time))
+      );
+    }
+
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && request.auth.uid == adminId;
+      allow list, create, update, delete: if false;
+    }
+
+    match /apps/{appId} {
+      allow list: if true;
+      allow get: if isValidId(appId);
+      allow create: if isAdmin() && isValidId(appId) && isValidStoreApp(incoming(), true);
+      allow update: if isAdmin() && isValidId(appId) && isValidStoreApp(incoming(), false) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'url', 'logoUrl', 'checkmarkId', 'accentColor', 'order', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(appId);
+    }
+  }
+}
