@@ -1,0 +1,6 @@
+{
+  "name": "DEEPA LEARNING",
+  "description": "DEEPA LEARNING and DEEPA STORE education app featuring IAS Deepa Yadav and curated learning apps.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
