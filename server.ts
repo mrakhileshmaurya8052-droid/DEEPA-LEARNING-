@@ -41,40 +41,13 @@ const SESSION_SECRET =
 
 const DEFAULT_APPS: StoreAppRecord[] = [
   {
-    id: 'app-next-topper',
-    name: 'NEXT TOPPER',
-    url: '',
-    logoUrl: '',
-    checkmarkId: 1,
-    accentColor: '#0f3d32',
+    id: 'app-pw-1',
+    name: 'PW',
+    url: 'https://stream.aryavidya.cc/#/batches',
+    logoUrl: '/assets/aistudio/IMG_f09b14ab-e1a1-421e-8897-2857b917b4d1_f4ca660d.webp',
+    checkmarkId: 7,
+    accentColor: '#3f270c',
     createdAt: '2026-11-30T00:00:00.000Z',
-  },
-  {
-    id: 'app-khan-gs',
-    name: 'KHAN G S',
-    url: '',
-    logoUrl: '',
-    checkmarkId: 2,
-    accentColor: '#0e364f',
-    createdAt: '2026-11-30T00:00:01.000Z',
-  },
-  {
-    id: 'app-vidyakul',
-    name: 'VIDYAKUL',
-    url: '',
-    logoUrl: '',
-    checkmarkId: 3,
-    accentColor: '#251c5a',
-    createdAt: '2026-11-30T00:00:02.000Z',
-  },
-  {
-    id: 'app-career-w',
-    name: 'CAREER W',
-    url: '',
-    logoUrl: '',
-    checkmarkId: 4,
-    accentColor: '#4c1423',
-    createdAt: '2026-11-30T00:00:03.000Z',
   },
 ];
 

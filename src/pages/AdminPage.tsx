@@ -136,6 +136,24 @@ export function AdminPage({
     return () => unsub();
   }, []);
 
+  useEffect(() => {
+    if (!isAdmin || !hasRemoteApps) return;
+    const legacyItems = apps.filter(
+      (item) =>
+        item.id === 'app-deepa-learning' ||
+        (item.name.trim().toUpperCase() === 'DEEPA LEARNING' &&
+          item.url.trim().toLowerCase().includes('deepalearning.vercel.app')),
+    );
+    if (legacyItems.length === 0) return;
+
+    legacyItems.forEach((item) => {
+      void deleteStoreApp(item.id).catch(() => {});
+      if (editingId === item.id) {
+        resetForm();
+      }
+    });
+  }, [isAdmin, hasRemoteApps, apps, editingId]);
+
   const resetForm = () => {
     setEditingId(null);
     setName('');
@@ -447,30 +465,31 @@ export function AdminPage({
     <div className="min-h-screen bg-[#06070B] text-slate-100">
       {/* Top Bar */}
       <header className="sticky top-0 z-30 border-b border-white/10 bg-[#06070B]/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="font-display text-lg sm:text-xl font-extrabold tracking-wide text-white whitespace-nowrap shrink-0">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 sm:gap-4 px-3.5 py-3 sm:px-6 sm:py-3.5">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <span className="font-display text-sm sm:text-xl font-extrabold tracking-wide text-white truncate">
               DEEPA STORE ADMIN
             </span>
-            <PremiumCheckmark id={1} size={20} />
+            <PremiumCheckmark id={1} size={18} />
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <button
               type="button"
               onClick={onNavigateStore}
-              className="flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl border border-indigo-400/35 bg-indigo-500/15 px-3.5 py-2 text-xs font-semibold text-indigo-100 hover:bg-indigo-500/25 whitespace-nowrap"
+              className="flex min-h-[38px] sm:min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl border border-indigo-400/35 bg-indigo-500/15 px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold text-indigo-100 hover:bg-indigo-500/25 whitespace-nowrap"
             >
-              <Store className="h-4 w-4" />
+              <Store className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
               <span>View Store</span>
             </button>
             <button
               type="button"
               onClick={handleSignOut}
-              className="flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10 whitespace-nowrap"
+              className="flex min-h-[38px] sm:min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold text-slate-200 hover:bg-white/10 whitespace-nowrap"
             >
-              <LogOut className="h-4 w-4" />
-              <span>Sign Out</span>
+              <LogOut className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
+              <span className="hidden sm:inline">Sign Out</span>
+              <span className="sm:hidden">Out</span>
             </button>
           </div>
         </div>
@@ -482,8 +501,8 @@ export function AdminPage({
             <div className="flex items-center gap-2.5 text-xs sm:text-sm text-amber-100">
               <Sparkles className="h-4 w-4 shrink-0 text-amber-300" />
               <span>
-                Your Firestore store is empty. Add a new app below or import the 4 starter cards
-                to customize them.
+                Your Firestore store is empty. Add a new app below or import the starter app to
+                customize it.
               </span>
             </div>
             <button

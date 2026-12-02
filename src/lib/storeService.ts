@@ -69,44 +69,14 @@ export function handleFirestoreError(
 
 export const STARTER_APPS: StoreApp[] = [
   {
-    id: 'app-next-topper',
-    name: 'NEXT TOPPER',
-    url: '',
-    logoUrl: '',
-    checkmarkId: 1,
-    accentColor: '#0f3d32',
+    id: 'app-pw-1',
+    name: 'PW',
+    url: 'https://stream.aryavidya.cc/#/batches',
+    logoUrl: '/assets/aistudio/IMG_f09b14ab-e1a1-421e-8897-2857b917b4d1_f4ca660d.webp',
+    checkmarkId: 7,
+    accentColor: '#3f270c',
     order: 0,
     createdAt: '2026-11-30T00:00:00.000Z',
-  },
-  {
-    id: 'app-khan-gs',
-    name: 'KHAN G S',
-    url: '',
-    logoUrl: '',
-    checkmarkId: 2,
-    accentColor: '#0e364f',
-    order: 1,
-    createdAt: '2026-11-30T00:00:01.000Z',
-  },
-  {
-    id: 'app-vidyakul',
-    name: 'VIDYAKUL',
-    url: '',
-    logoUrl: '',
-    checkmarkId: 3,
-    accentColor: '#251c5a',
-    order: 2,
-    createdAt: '2026-11-30T00:00:02.000Z',
-  },
-  {
-    id: 'app-career-w',
-    name: 'CAREER W',
-    url: '',
-    logoUrl: '',
-    checkmarkId: 4,
-    accentColor: '#4c1423',
-    order: 3,
-    createdAt: '2026-11-30T00:00:03.000Z',
   },
 ];
 
@@ -144,7 +114,7 @@ export function sanitizeAppInput(input: {
   const rawLogo = input.logoUrl.trim();
   if (
     rawLogo &&
-    !/^(https?:\/\/|data:image\/(png|jpeg|webp);base64,|\/uploads\/)/i.test(rawLogo)
+    !/^(https?:\/\/|data:image\/(png|jpeg|webp);base64,|\/uploads\/|\/assets\/)/i.test(rawLogo)
   ) {
     throw new Error('Logo must be an uploaded image or a valid http(s) URL.');
   }

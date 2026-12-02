@@ -8,23 +8,25 @@ import type {StoreApp} from './types';
 
 type RoutePath = '/' | '/store' | '/admin';
 
-function resolveRoute(pathname: string): RoutePath {
-  const clean = pathname.replace(/\/+$/, '') || '/';
-  if (clean === '/store') return '/store';
-  if (clean === '/admin') return '/admin';
+function resolveRoute(loc: Location): RoutePath {
+  const clean = loc.pathname.replace(/\/+$/, '') || '/';
+  const hash = loc.hash.replace(/^#\/?/, '').toLowerCase();
+  const pageParam = new URLSearchParams(loc.search).get('page')?.toLowerCase();
+  if (clean === '/store' || hash === 'store' || pageParam === 'store') return '/store';
+  if (clean === '/admin' || hash === 'admin' || pageParam === 'admin') return '/admin';
   return '/';
 }
 
 function AppContent() {
   const [route, setRoute] = useState<RoutePath>(() =>
-    resolveRoute(window.location.pathname),
+    resolveRoute(window.location),
   );
   const [apps, setApps] = useState<StoreApp[]>(STARTER_APPS);
   const [hasRemoteApps, setHasRemoteApps] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const navigate = useCallback((nextPath: RoutePath) => {
-    const current = resolveRoute(window.location.pathname);
+    const current = resolveRoute(window.location);
     if (current !== nextPath) {
       window.history.pushState({}, '', nextPath);
     }
@@ -34,17 +36,30 @@ function AppContent() {
 
   useEffect(() => {
     const onPopState = () => {
-      setRoute(resolveRoute(window.location.pathname));
+      setRoute(resolveRoute(window.location));
     };
     window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
+    window.addEventListener('hashchange', onPopState);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('hashchange', onPopState);
+    };
   }, []);
 
   useEffect(() => {
     const unsub = subscribeStoreApps(
       (remoteApps) => {
         if (remoteApps.length > 0) {
-          setApps(remoteApps);
+          const remoteById = new Map(remoteApps.map((item) => [item.id, item]));
+          const remoteUrls = new Set(
+            remoteApps.map((item) => `${item.name.trim()}::${item.url.trim()}`),
+          );
+          const builtIn = STARTER_APPS.filter(
+            (starter) =>
+              !remoteById.has(starter.id) &&
+              !remoteUrls.has(`${starter.name.trim()}::${starter.url.trim()}`),
+          );
+          setApps([...builtIn, ...remoteApps]);
           setHasRemoteApps(true);
         } else {
           setApps(STARTER_APPS);

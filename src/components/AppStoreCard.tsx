@@ -62,7 +62,7 @@ export function AppStoreCard({app, onUnconfiguredClick}: AppStoreCardProps) {
           className="relative flex h-16 w-16 sm:h-20 sm:w-20 items-center justify-center overflow-hidden rounded-2xl border-2 border-indigo-500/75 shadow-[0_0_24px_-4px_rgba(99,102,241,0.5)]"
           style={{
             background: hasLogo
-              ? '#0b0d16'
+              ? '#ffffff'
               : `radial-gradient(circle at 30% 25%, ${accent}cc, #0b0907 85%)`,
           }}
         >
